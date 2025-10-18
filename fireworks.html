@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Fireworks Generator</title>
+    <!-- Load Tone.js for sound effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <style>
+        /* Custom CSS for a full-screen, dark environment perfect for fireworks */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #010114; /* Deep space dark blue */
+            font-family: 'Inter', sans-serif;
+            cursor: crosshair;
+        }
+
+        canvas {
+            display: block;
+            touch-action: none; /* Prevent unwanted touch actions */
+        }
+
+        .controls {
+            position: fixed;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 20px;
+            border-radius: 12px;
+            color: #fff;
+            box-shadow: 0 4px 15px rgba(255, 255, 255, 0.1);
+            text-align: center;
+            font-size: 0.9rem;
+        }
+
+        .controls p {
+            margin: 0;
+        }
+
+        .controls span {
+            color: #ffcc00;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <p>Click or tap anywhere to launch fireworks!</p>
+        <p>Current Mode: <span>Automatic Launch</span> (Click to manually override)</p>
+    </div>
+    <canvas id="fireworksCanvas"></canvas>
+
+    <script>
+        // --- Setup ---
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+
+        // Configuration
+        const GRAVITY = 0.05;
+        const FIREWORKS = [];
+        const PARTICLES = [];
+        const MAX_PARTICLES = 150;
+        let isAutomatic = true;
+        let lastLaunchTime = 0;
+        const LAUNCH_INTERVAL = 1000; // 1 second
+
+        // Tone.js Setup for Sound Effects
+        let isAudioReady = false;
+        const synth = new Tone.Synth().toDestination();
+        const noise = new Tone.NoiseSynth({
+            noise: { type: 'pink' },
+            envelope: {
+                attack: 0.005,
+                decay: 0.2,
+                sustain: 0,
+                release: 0.05
+            }
+        }).toDestination();
+
+        // Initialize audio context on first user interaction
+        document.addEventListener('mousedown', initAudio, { once: true });
+        document.addEventListener('touchstart', initAudio, { once: true });
+
+        function initAudio() {
+            if (isAudioReady) return;
+            Tone.start().then(() => {
+                console.log("Audio Context Started");
+                isAudioReady = true;
+            }).catch(e => console.error("Tone.js failed to start:", e));
+        }
+
+        // Utility Functions
+        function random(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        function getColor() {
+            const colors = [
+                '#FF6347', '#FFD700', '#ADFF2F', '#00FFFF', '#FF69B4', '#FFA500', '#9370DB', '#FFFFFF'
+            ];
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        function playLaunchSound() {
+            if (isAudioReady) {
+                synth.triggerAttackRelease('C4', '8n');
+            }
+        }
+
+        function playExplosionSound() {
+            if (isAudioReady) {
+                noise.triggerAttackRelease('4n', 0.1);
+            }
+        }
+
+        // --- Particle Class (The Sparks) ---
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = random(1, 3);
+
+                // Velocity with a random angle and initial speed
+                const angle = random(0, Math.PI * 2);
+                const speed = random(1, 10);
+                this.vx = Math.cos(angle) * speed * 0.5;
+                this.vy = Math.sin(angle) * speed * 0.5;
+
+                this.alpha = 1;
+                this.decay = random(0.005, 0.015);
+            }
+
+            update() {
+                // Apply friction (dampening)
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+
+                // Apply gravity
+                this.vy += GRAVITY;
+
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Fade out
+                this.alpha -= this.decay;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // --- Firework Class (The Rocket) ---
+        class Firework {
+            constructor(startX, startY, targetX, targetY) {
+                this.x = startX;
+                this.y = startY;
+                this.targetX = targetX;
+                this.targetY = targetY;
+
+                this.distanceToTarget = Math.hypot(targetX - startX, targetY - startY);
+                this.distanceTraveled = 0;
+
+                // Speed calculation
+                const speed = random(5, 12);
+                this.angle = Math.atan2(targetY - startY, targetX - startX);
+                this.vx = Math.cos(this.angle) * speed;
+                this.vy = Math.sin(this.angle) * speed;
+
+                this.trailColor = '#FFA500'; // Orange/Red for the rocket trail
+                this.exploded = false;
+                this.randomColor = getColor();
+
+                playLaunchSound();
+            }
+
+            update() {
+                if (this.exploded) return true; // Mark for removal
+
+                // Calculate current distance traveled
+                this.distanceTraveled = Math.hypot(this.targetX - this.x, this.targetY - this.y);
+
+                // Check if target is reached
+                if (this.distanceTraveled < 5 || this.y <= this.targetY) {
+                    this.explode();
+                    return true; // Rocket is done
+                } else {
+                    // Apply gravity only when ascending
+                    this.vy += GRAVITY * 0.5;
+
+                    // Update position
+                    this.x += this.vx;
+                    this.y += this.vy;
+                }
+                return false;
+            }
+
+            draw() {
+                if (this.exploded) return;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 1.5, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.trailColor;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            explode() {
+                this.exploded = true;
+                playExplosionSound();
+
+                // Create particles
+                const particleCount = Math.floor(random(50, MAX_PARTICLES));
+                for (let i = 0; i < particleCount; i++) {
+                    PARTICLES.push(new Particle(this.x, this.y, this.randomColor));
+                }
+            }
+        }
+
+        // --- Main Functions ---
+
+        function launchFirework(x, y) {
+            // Launch a firework from the bottom center towards a random target
+            const startX = random(width / 2 - 50, width / 2 + 50);
+            const startY = height;
+            const targetX = x || random(width * 0.1, width * 0.9);
+            const targetY = y || random(height * 0.1, height * 0.5);
+
+            FIREWORKS.push(new Firework(startX, startY, targetX, targetY));
+        }
+
+        function updateAndDraw() {
+            // Create a fading trail effect
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.fillStyle = 'rgba(1, 1, 20, 0.1)'; // Clear with a dark, semi-transparent color
+            ctx.fillRect(0, 0, width, height);
+            ctx.globalCompositeOperation = 'lighter'; // Additive blending for bright fireworks
+
+            // Update Fireworks (Rockets)
+            for (let i = FIREWORKS.length - 1; i >= 0; i--) {
+                const firework = FIREWORKS[i];
+                const isDone = firework.update();
+                if (isDone) {
+                    FIREWORKS.splice(i, 1);
+                } else {
+                    firework.draw();
+                }
+            }
+
+            // Update Particles (Explosion Sparks)
+            for (let i = PARTICLES.length - 1; i >= 0; i--) {
+                const particle = PARTICLES[i];
+                particle.update();
+                if (particle.alpha <= particle.decay) {
+                    PARTICLES.splice(i, 1);
+                } else {
+                    particle.draw();
+                }
+            }
+        }
+
+        // The animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            updateAndDraw();
+
+            // Automatic Launching
+            if (isAutomatic) {
+                const now = Date.now();
+                if (now - lastLaunchTime > LAUNCH_INTERVAL) {
+                    launchFirework();
+                    lastLaunchTime = now;
+                }
+            }
+        }
+
+        // Handle Resizing
+        window.addEventListener('resize', () => {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        });
+
+        // Handle User Input (Manual Launch)
+        canvas.addEventListener('mousedown', (e) => {
+            isAutomatic = false;
+            launchFirework(e.clientX, e.clientY);
+            document.querySelector('.controls span').textContent = 'Manual Launch';
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            isAutomatic = false;
+            // Use the first touch point
+            const touch = e.touches[0];
+            launchFirework(touch.clientX, touch.clientY);
+            document.querySelector('.controls span').textContent = 'Manual Launch';
+        });
+
+        // Start the simulation when the window loads
+        window.onload = function () {
+            animate();
+        };
+
+    </script>
+</body>
+</html>
